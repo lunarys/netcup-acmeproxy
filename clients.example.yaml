@@ -1,0 +1,18 @@
+# Clients of netcup-acmeproxy. Point CLIENTS_FILE at a file like this one.
+#
+# Each client authenticates with HTTP basic auth (username = client name) and
+# may only answer challenges for its own domains.
+clients:
+  foo-client:
+    # At least 32 characters; generate with: openssl rand -base64 32
+    password: "REPLACE_ME" # fails validation on purpose until replaced
+    # Certificate names. "foo.example.com" and "*.foo.example.com" are
+    # equivalent: both allow certificates for foo.example.com and
+    # *.foo.example.com, and nothing below (list sub.foo.example.com
+    # separately if a client needs it as its own certificate).
+    domains:
+      - "*.foo.example.com"
+  bar-client:
+    password: "REPLACE_ME"
+    domains:
+      - "*.bar.example.com"

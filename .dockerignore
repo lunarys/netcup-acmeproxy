@@ -1,0 +1,15 @@
+.git
+Dockerfile
+.dockerignore
+README.md
+netcup-acmeproxy
+*_test.go
+clients.yaml
+clients.example.yaml
+cover.out
+.env
+.github
+.golangci.yml
+.releaserc.json
+renovate.json
+examples

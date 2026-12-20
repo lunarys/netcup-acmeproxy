@@ -1,0 +1,79 @@
+# Example: Traefik obtains a Let's Encrypt (staging) certificate for
+# CERT_DOMAIN and *.CERT_DOMAIN through netcup-acmeproxy.
+#
+#   cp .env.example .env   # fill in the values
+#   docker compose up --build
+#
+# Requested are the name and its wildcard, which share one challenge record:
+# the proxy has to keep two TXT values on that name side by side.
+
+name: netcup-acmeproxy-example
+
+services:
+  acmeproxy:
+    build: ../..
+    environment:
+      NETCUP_API_KEY_FILE: /run/secrets/netcup_api_key
+      CLIENTS_FILE: /etc/netcup-acmeproxy/clients.yaml
+      LOG_FORMAT: text
+      LOG_LEVEL: debug
+    secrets:
+      - netcup_api_key
+    configs:
+      - source: clients
+        target: /etc/netcup-acmeproxy/clients.yaml
+
+  traefik:
+    image: traefik:v3.7
+    depends_on:
+      - acmeproxy
+    command:
+      - --log.level=DEBUG
+      - --api.dashboard=true
+      - --entrypoints.websecure.address=:8443
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+      - --certificatesresolvers.proxy.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.proxy.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory
+      - --certificatesresolvers.proxy.acme.dnschallenge.provider=httpreq
+    environment:
+      HTTPREQ_ENDPOINT: http://acmeproxy:8080
+      HTTPREQ_USERNAME: traefik
+      HTTPREQ_PASSWORD: ${CLIENT_PASSWORD:?set CLIENT_PASSWORD in .env}
+      HTTPREQ_PROPAGATION_TIMEOUT: "600"
+    configs:
+      - source: traefik-dynamic
+        target: /etc/traefik/dynamic.yaml
+    ports:
+      - "8443:8443"
+    volumes:
+      - letsencrypt:/letsencrypt
+
+secrets:
+  netcup_api_key:
+    environment: NETCUP_API_KEY
+
+configs:
+  clients:
+    content: |
+      clients:
+        traefik:
+          password: "${CLIENT_PASSWORD}"
+          domains:
+            - "*.${CERT_DOMAIN:?set CERT_DOMAIN in .env}"
+
+  traefik-dynamic:
+    content: |
+      http:
+        routers:
+          dashboard:
+            rule: Host(`dashboard.${CERT_DOMAIN}`)
+            entryPoints: [websecure]
+            service: api@internal
+            tls:
+              certResolver: proxy
+              domains:
+                - main: "${CERT_DOMAIN}"
+                  sans: ["*.${CERT_DOMAIN}"]
+
+volumes:
+  letsencrypt:
