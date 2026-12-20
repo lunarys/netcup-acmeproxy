@@ -99,7 +99,9 @@ func run(
 	logger.Info("listening", slog.String("addr", ln.Addr().String()))
 	ready(ln.Addr().String())
 
-	ctx, cancel := context.WithCancel(ctx)
+	// A new variable, not a reassignment of ctx: the zone-check goroutines
+	// started by NewWatcher read ctx concurrently.
+	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	errc := make(chan error, 2)
 	go func() {
@@ -109,14 +111,14 @@ func run(
 	}()
 	interval := pollInterval
 	go func() {
-		if err := watcher.Run(ctx, interval); err != nil {
+		if err := watcher.Run(runCtx, interval); err != nil {
 			errc <- err
 		}
 	}()
 
 	var runErr error
 	select {
-	case <-ctx.Done():
+	case <-runCtx.Done():
 		logger.Info("shutting down")
 	case runErr = <-errc:
 		logger.Error("fatal", slog.String("error", runErr.Error()))
