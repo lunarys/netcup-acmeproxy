@@ -1,11 +1,25 @@
 name: Release
 
+# Two ways to release:
+# - semantic-release (after a successful CI run on main, or started by hand):
+#   derives the version from the commit messages, creates tag and GitHub
+#   release, and publishes the image as <version> and latest.
+# - pushing a version tag by hand (v1.2.3, v1.2.3-rc.1): tests the tagged
+#   commit and publishes the image as <version> only, never latest, so an
+#   older line's tag cannot move latest backwards. No GitHub release is
+#   created. Tags pushed by semantic-release do not trigger this, because
+#   events caused by GITHUB_TOKEN start no workflow runs.
+
 on:
   workflow_run:
     workflows: ["CI"]
     branches: [main]
     types: [completed]
   workflow_dispatch:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
 
 concurrency:
   group: release
@@ -17,7 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
        contains(github.event.workflow_run.head_commit.message, '[skip release]') == false)
     permissions:
       contents: write
@@ -36,15 +51,53 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  test-tag:
+    name: Test Tagged Commit
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go test -race ./...
+
   publish-docker:
     name: Build & Push Docker Image
     runs-on: ubuntu-latest
-    needs: [release]
+    needs: [release, test-tag]
     permissions:
       packages: write
-    if: needs.release.outputs.new_release_published == 'true'
+    # One of the two upstream jobs is always skipped, so the default
+    # "all needs succeeded" condition is replaced.
+    if: |
+      !cancelled() &&
+      ((github.event_name == 'push' && needs.test-tag.result == 'success') ||
+       (github.event_name != 'push' && needs.release.outputs.new_release_published == 'true'))
     steps:
       - uses: actions/checkout@v7
+
+      - name: Determine image tags
+        id: tags
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ needs.release.outputs.new_release_version }}
+        run: |
+          image=ghcr.io/lunarys/netcup-acmeproxy
+          if [ "$EVENT" = push ]; then
+            echo "tags=$image:${TAG#v}" >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "tags<<EOF"
+              echo "$image:$RELEASE_VERSION"
+              echo "$image:latest"
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: docker/login-action@v4
         with:
@@ -61,8 +114,6 @@ jobs:
           # Fast despite arm64: the Dockerfile cross-compiles on the build
           # platform instead of emulating arm64 under QEMU.
           platforms: linux/amd64,linux/arm64
-          tags: |
-            ghcr.io/lunarys/netcup-acmeproxy:${{ needs.release.outputs.new_release_version }}
-            ghcr.io/lunarys/netcup-acmeproxy:latest
+          tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
